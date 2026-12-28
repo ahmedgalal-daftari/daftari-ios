@@ -8,8 +8,8 @@ import AuthenticationServices
 /// system auth sheet, because Google blocks its OAuth page inside embedded webviews.
 final class WebShell: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
     static let site = URL(string: "https://daftari-308f3.web.app/")!
-    static let googleClientID = "REPLACE_WITH_IOS_CLIENT_ID.apps.googleusercontent.com"
-    static let redirectScheme = "com.googleusercontent.apps.REPLACE_WITH_REVERSED_CLIENT_ID"
+    static let googleClientID = "325680077877-sp2tseabn7onqijiuikappd5t1egnuva.apps.googleusercontent.com"
+    static let redirectScheme = "com.googleusercontent.apps.325680077877-sp2tseabn7onqijiuikappd5t1egnuva"
 
     let webView: WKWebView
     @Published var showSignInBar = false
