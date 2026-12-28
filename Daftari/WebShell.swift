@@ -17,6 +17,7 @@ final class WebShell: NSObject, ObservableObject, ASWebAuthenticationPresentatio
     let webView: WKWebView
     private var session: ASWebAuthenticationSession?
     private var handler: ScriptBridge?
+    private var speech: SpeechBridge?
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -42,11 +43,75 @@ final class WebShell: NSObject, ObservableObject, ASWebAuthenticationPresentatio
         let scriptHandler = ScriptBridge(target: self)
         handler = scriptHandler
         controller.add(scriptHandler, name: Self.signInHandler)
+        let speechBridge = SpeechBridge(shell: self)
+        speech = speechBridge
+        controller.add(speechBridge, name: SpeechBridge.handlerName)
+        controller.addUserScript(WKUserScript(source: Self.speechShim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = true
     }
 
     func load() { webView.load(URLRequest(url: Self.site)) }
+
+    func runJS(_ js: String) { webView.evaluateJavaScript(js) }
+
+    /// Maps the standard SpeechRecognition API onto the native bridge, so the page's
+    /// own mic buttons work inside the app exactly as they do in a browser.
+    static let speechShim = """
+    (function () {
+      try {
+        if (!window.webkit || !window.webkit.messageHandlers || !window.webkit.messageHandlers.daftariSpeech) return;
+        var handlers = window.webkit.messageHandlers;
+        var instances = {};
+        var seq = 0;
+        function post(payload) { try { handlers.daftariSpeech.postMessage(payload); } catch (e) {} }
+        function NativeSpeechRecognition() {
+          this.lang = 'ar-SA';
+          this.continuous = false;
+          this.interimResults = false;
+          this.maxAlternatives = 1;
+          this.onresult = null;
+          this.onerror = null;
+          this.onend = null;
+          this.onstart = null;
+          this._id = 'sr' + (++seq);
+          instances[this._id] = this;
+        }
+        NativeSpeechRecognition.prototype.start = function () {
+          post({ action: 'start', id: this._id, lang: this.lang || 'ar-SA', interim: this.interimResults === true });
+          if (typeof this.onstart === 'function') { try { this.onstart({}); } catch (e) {} }
+        };
+        NativeSpeechRecognition.prototype.stop = function () { post({ action: 'stop', id: this._id }); };
+        NativeSpeechRecognition.prototype.abort = function () { post({ action: 'abort', id: this._id }); };
+        window.addEventListener('daftari-speech', function (event) {
+          var detail = event.detail || {};
+          var rec = instances[detail.id];
+          if (!rec) return;
+          if (detail.type === 'result') {
+            var text = String(detail.text || '').trim();
+            var results = [];
+            if (text) {
+              var item = [{ transcript: text, confidence: 1 }];
+              item.isFinal = detail.isFinal === true;
+              results.push(item);
+            }
+            if (typeof rec.onresult === 'function') { try { rec.onresult({ resultIndex: 0, results: results }); } catch (e) {} }
+            return;
+          }
+          if (detail.type === 'error') {
+            if (typeof rec.onerror === 'function') { try { rec.onerror({ error: detail.error || 'unknown', message: detail.message || '' }); } catch (e) {} }
+            return;
+          }
+          if (detail.type === 'end') {
+            delete instances[detail.id];
+            if (typeof rec.onend === 'function') { try { rec.onend({}); } catch (e) {} }
+          }
+        });
+        window.SpeechRecognition = NativeSpeechRecognition;
+        window.webkitSpeechRecognition = NativeSpeechRecognition;
+      } catch (e) {}
+    })();
+    """
 
     func startGoogleSignIn() {
         guard !Self.googleClientID.hasPrefix("REPLACE_WITH") else {
