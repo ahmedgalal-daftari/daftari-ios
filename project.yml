@@ -21,7 +21,7 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.ahmedgalal.daftari.google
             CFBundleURLSchemes:
-              - com.googleusercontent.apps.REPLACE_WITH_REVERSED_CLIENT_ID
+              - com.googleusercontent.apps.325680077877-sp2tseabn7onqijiuikappd5t1egnuva
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ahmedgalal.daftari
