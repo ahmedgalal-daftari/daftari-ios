@@ -12,8 +12,8 @@ targets:
       path: Daftari/Info.plist
       properties:
         CFBundleDisplayName: Daftari
-        CFBundleShortVersionString: "1.1"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "1.2"
+        CFBundleVersion: "3"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSMicrophoneUsageDescription: Daftari uses the microphone for voice entry.
