@@ -5,17 +5,6 @@ struct ContentView: View {
     @StateObject private var shell = WebShell()
     var body: some View {
         WebViewContainer(shell: shell)
-            .overlay(alignment: .top) {
-                if shell.showSignInBar {
-                    HStack(spacing: 10) {
-                        Text("Sign in with Google").font(.footnote)
-                        Spacer()
-                        Button("Sign in") { shell.startGoogleSignIn() }.font(.footnote.bold())
-                    }
-                    .padding(10)
-                    .background(.thinMaterial)
-                }
-            }
             .onAppear { shell.load() }
     }
 }
