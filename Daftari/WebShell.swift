@@ -6,32 +6,42 @@ import AuthenticationServices
 
 /// Loads the Daftari web app and hands it a Google ID token obtained through the
 /// system auth sheet, because Google blocks its OAuth page inside embedded webviews.
+/// The page starts sign-in itself by calling `daftariNative.startSignIn()`; failures
+/// come back to the page as a `daftari-native-auth-error` DOM event.
 final class WebShell: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
     static let site = URL(string: "https://daftari-308f3.web.app/")!
     static let googleClientID = "325680077877-sp2tseabn7onqijiuikappd5t1egnuva.apps.googleusercontent.com"
     static let redirectScheme = "com.googleusercontent.apps.325680077877-sp2tseabn7onqijiuikappd5t1egnuva"
+    static let signInHandler = "daftariSignIn"
 
     let webView: WKWebView
-    @Published var showSignInBar = false
     private var session: ASWebAuthenticationSession?
+    private var handler: ScriptBridge?
 
     override init() {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         let controller = WKUserContentController()
-        let bridge = """
+        let bridgeScript = """
         window.daftariNative = {
           isNative: true,
+          startSignIn: function () {
+            try { window.webkit.messageHandlers.daftariSignIn.postMessage('signin'); return true; }
+            catch (e) { return false; }
+          },
           signInWithIdToken: function (idToken, accessToken) {
             window.dispatchEvent(new CustomEvent('daftari-native-token', { detail: { idToken: idToken, accessToken: accessToken } }));
             return true;
           }
         };
         """
-        controller.addUserScript(WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        controller.addUserScript(WKUserScript(source: bridgeScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.userContentController = controller
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
+        let scriptHandler = ScriptBridge(target: self)
+        handler = scriptHandler
+        controller.add(scriptHandler, name: Self.signInHandler)
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = true
     }
@@ -39,7 +49,10 @@ final class WebShell: NSObject, ObservableObject, ASWebAuthenticationPresentatio
     func load() { webView.load(URLRequest(url: Self.site)) }
 
     func startGoogleSignIn() {
-        guard !Self.googleClientID.hasPrefix("REPLACE_WITH") else { return }
+        guard !Self.googleClientID.hasPrefix("REPLACE_WITH") else {
+            report("Google sign-in is not configured in this build.")
+            return
+        }
         var comps = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
         let verifier = PKCE.verifier()
         comps.queryItems = [
@@ -52,26 +65,64 @@ final class WebShell: NSObject, ObservableObject, ASWebAuthenticationPresentatio
             .init(name: "prompt", value: "select_account")
         ]
         let auth = ASWebAuthenticationSession(url: comps.url!, callbackURLScheme: Self.redirectScheme) { [weak self] callback, error in
-            guard let self, let callback, error == nil else { return }
-            guard let code = URLComponents(url: callback, resolvingAgainstBaseURL: false)?
-                .queryItems?.first(where: { $0.name == "code" })?.value else { return }
-            TokenExchange.exchange(code: code, verifier: verifier) { result in
+            guard let self else { return }
+            if let error {
+                let ns = error as NSError
+                if ns.domain == ASWebAuthenticationSessionErrorDomain,
+                   ns.code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
+                    return
+                }
+                self.report(ns.localizedDescription)
+                return
+            }
+            guard let callback,
+                  let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems else {
+                self.report("Google did not return a sign-in response.")
+                return
+            }
+            if let failure = items.first(where: { $0.name == "error" })?.value {
+                let description = items.first(where: { $0.name == "error_description" })?.value
+                self.report(description ?? failure)
+                return
+            }
+            guard let code = items.first(where: { $0.name == "code" })?.value else {
+                self.report("Google did not return a sign-in code.")
+                return
+            }
+            TokenExchange.exchange(code: code, verifier: verifier) { [weak self] result in
                 DispatchQueue.main.async {
-                    if case .success(let tokens) = result { self.deliver(tokens) }
+                    guard let self else { return }
+                    switch result {
+                    case .success(let tokens):
+                        if let failure = tokens["error"] as? String {
+                            self.report((tokens["error_description"] as? String) ?? failure)
+                            return
+                        }
+                        self.deliver(tokens)
+                    case .failure(let failure):
+                        self.report(failure.localizedDescription)
+                    }
                 }
             }
         }
         auth.presentationContextProvider = self
         session = auth
-        auth.start()
+        if !auth.start() { report("The sign-in sheet could not open.") }
     }
 
     private func deliver(_ tokens: [String: Any]) {
-        guard let idToken = tokens["id_token"] as? String else { return }
+        guard let idToken = tokens["id_token"] as? String else {
+            report("Google sign-in finished without a token.")
+            return
+        }
         let access = (tokens["access_token"] as? String) ?? ""
         let js = "window.daftariNative && window.daftariNative.signInWithIdToken(\(jsString(idToken)), \(jsString(access)));"
         webView.evaluateJavaScript(js)
-        showSignInBar = false
+    }
+
+    private func report(_ message: String) {
+        let js = "window.dispatchEvent(new CustomEvent('daftari-native-auth-error', { detail: { message: \(jsString(message)) } }));"
+        webView.evaluateJavaScript(js)
     }
 
     private func jsString(_ value: String) -> String {
@@ -82,6 +133,15 @@ final class WebShell: NSObject, ObservableObject, ASWebAuthenticationPresentatio
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         webView.window ?? ASPresentationAnchor()
+    }
+}
+
+private final class ScriptBridge: NSObject, WKScriptMessageHandler {
+    weak var target: WebShell?
+    init(target: WebShell) { self.target = target }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == WebShell.signInHandler else { return }
+        target?.startGoogleSignIn()
     }
 }
 
