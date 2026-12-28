@@ -1,0 +1,43 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build (no signing)
+        run: |
+          xcodebuild -project Daftari.xcodeproj -scheme Daftari -configuration Release \
+            -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/Daftari.app out/Payload/
+          cd out && zip -qry Daftari-unsigned.ipa Payload
+          ls -l Daftari-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Daftari-unsigned-ipa
+          path: out/Daftari-unsigned.ipa
+      - name: Publish release with the IPA
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Daftari unsigned IPA build ${{ github.run_number }}
+          body: Unsigned IPA built from the wrapper in this repository.
+          files: out/Daftari-unsigned.ipa
+          draft: false
+          prerelease: true
