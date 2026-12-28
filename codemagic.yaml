@@ -9,17 +9,28 @@ workflows:
       - name: Install XcodeGen
         script: brew install xcodegen
       - name: Generate Xcode project
-        script: xcodegen generate
+        script: xcodegen generate && ls -l
       - name: Build without signing
         script: |
-          xcodebuild -project Daftari.xcodeproj -scheme Daftari -configuration Release \
-            -sdk iphoneos -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          set -e
+          if ! xcodebuild -project Daftari.xcodeproj -scheme Daftari -configuration Release \
+              -sdk iphoneos -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build; then
+            echo "scheme build failed, retrying with -target"
+            xcodebuild -project Daftari.xcodeproj -target Daftari -configuration Release \
+              -sdk iphoneos SYMROOT="$PWD/build" \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          fi
       - name: Package unsigned IPA
         script: |
+          set -e
+          APP=$(find build -maxdepth 6 -name "Daftari.app" -type d | head -1)
+          echo "found app at: $APP"
+          test -n "$APP"
           mkdir -p out/Payload
-          cp -R build/Build/Products/Release-iphoneos/Daftari.app out/Payload/
+          cp -R "$APP" out/Payload/
           cd out && zip -qry Daftari-unsigned.ipa Payload
+          unzip -l Daftari-unsigned.ipa | head -20
           ls -l Daftari-unsigned.ipa
     artifacts:
       - out/Daftari-unsigned.ipa
